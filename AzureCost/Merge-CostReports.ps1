@@ -61,7 +61,7 @@ if ($Files -and $Files.Count -gt 0) {
     }
 
     Write-Host "Searching for cost reports in: $searchDir" -ForegroundColor Cyan
-    $foundFiles = Get-ChildItem -Path $searchDir -Filter "cost_*_flat_*.csv" -File | Sort-Object LastWriteTime -Descending
+    $foundFiles = Get-ChildItem -Path $searchDir -Filter "cost_*_flat_*.csv" -File | Where-Object { $_.Name -notlike "*MASTER*" } | Sort-Object LastWriteTime -Descending
 
     # If no flat files found, check for generic cost_*.csv excluding MASTER files
     if (-not $foundFiles) {
@@ -162,15 +162,23 @@ foreach ($filePath in $flatFiles) {
 
             $mKey = if ($r.Month) { Normalize-MonthKey $r.Month } else { "" }
 
-            $allFlatRows += [PSCustomObject]@{
+            $rowObj = [ordered]@{
                 TenantName       = if ($r.TenantName) { $r.TenantName.Trim() } else { "Unknown" }
                 SubscriptionName = if ($r.SubscriptionName) { $r.SubscriptionName.Trim() } else { "Unknown" }
                 SubscriptionId   = if ($r.SubscriptionId) { $r.SubscriptionId.Trim() } else { "" }
                 Month            = $mKey
+                ResourceCategory = if ($r.ResourceCategory) { $r.ResourceCategory.Trim() } else { "" }
+                ServiceName      = if ($r.ServiceName) { $r.ServiceName.Trim() } else { "" }
                 PricingModel     = if ($r.PricingModel) { $r.PricingModel.Trim() } else { "OnDemand" }
                 Cost             = $costVal
                 Currency         = if ($r.Currency) { $r.Currency.Trim() } else { "USD" }
             }
+            if ($r.Product)           { $rowObj["Product"]           = $r.Product.Trim() }
+            if ($r.ServiceFamily)     { $rowObj["ServiceFamily"]     = $r.ServiceFamily.Trim() }
+            if ($r.ResourceGroupName) { $rowObj["ResourceGroupName"] = $r.ResourceGroupName.Trim() }
+            if ($r.ResourceType)      { $rowObj["ResourceType"]      = $r.ResourceType.Trim() }
+
+            $allFlatRows += [PSCustomObject]$rowObj
         }
     } catch {
         Write-Warning "Could not read CSV file $filePath : $($_.Exception.Message)"
@@ -222,10 +230,10 @@ foreach ($tg in $groupedByTenant) {
     $tenantSummaries += [PSCustomObject]@{
         TenantName        = $tg.Name
         Subscriptions     = $subCount
-        Total_Reservation = [math]::Round((if ($tRes) { $tRes } else { 0.0 }), 2)
-        Total_OnDemand    = [math]::Round((if ($tOnD) { $tOnD } else { 0.0 }), 2)
-        Total_SavingsPlan = [math]::Round((if ($tSav) { $tSav } else { 0.0 }), 2)
-        Grand_Total       = [math]::Round((if ($tTot) { $tTot } else { 0.0 }), 2)
+        Total_Reservation = [math]::Round($(if ($tRes) { $tRes } else { 0.0 }), 2)
+        Total_OnDemand    = [math]::Round($(if ($tOnD) { $tOnD } else { 0.0 }), 2)
+        Total_SavingsPlan = [math]::Round($(if ($tSav) { $tSav } else { 0.0 }), 2)
+        Grand_Total       = [math]::Round($(if ($tTot) { $tTot } else { 0.0 }), 2)
     }
 }
 $tenantSummaries | Format-Table -AutoSize
@@ -240,7 +248,12 @@ if (-not (Test-Path $OutputDir)) {
 $timestamp = Get-Date -Format 'yyyyMMdd_HHmm'
 $masterFlatPath = Join-Path $OutputDir "cost_MASTER_flat_$timestamp.csv"
 
-$allFlatRows | Sort-Object Month, TenantName, SubscriptionName, PricingModel | Export-Csv -Path $masterFlatPath -NoTypeInformation
+$sortProps = if ($allFlatRows.Count -gt 0 -and $allFlatRows[0].PSObject.Properties["ResourceCategory"]) {
+    @("Month", "TenantName", "SubscriptionName", "ResourceCategory", "PricingModel")
+} else {
+    @("Month", "TenantName", "SubscriptionName", "PricingModel")
+}
+$allFlatRows | Sort-Object $sortProps | Export-Csv -Path $masterFlatPath -NoTypeInformation
 Write-Host "`nExported master cost CSV: $masterFlatPath" -ForegroundColor Cyan
 
 Write-Host "`nMerge complete. Combined $($allSubs.Count) subscriptions across $(($tenantSummaries).Count) tenant(s)." -ForegroundColor Green
