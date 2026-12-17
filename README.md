@@ -7,7 +7,7 @@ A collection of PowerShell automation tools for querying, analyzing, and reporti
 - **Azure Virtual Desktop (AVD) Statistics (`avd-stats.ps1`)**: Discovers host pools across subscriptions, auto-resolves linked Log Analytics workspaces, and aggregates active sessions, active users, closed sessions (24h), and monthly unique users (30d).
 - **Azure Cost Reporting (`azure-cost-report.ps1`)**: Queries Azure Cost Management REST APIs per tenant and subscription, categorizing monthly spend by pricing model (`Reservation`, `OnDemand`, `SavingsPlan`).
 - **Multi-Tenant Cost Aggregation (`Merge-CostReports.ps1`)**: Merges multiple single-tenant cost reports into a consolidated master report with dynamic chronological pivoting and tenant subtotals.
-- **GitHub Repository Activity Report (`github-activity-report.ps1`)**: Queries GitHub GraphQL APIs via `gh` to compare two calendar years month-by-month (commits, code line changes, releases, tags, pull requests, reviews, issues, active contributors, and YTD apples-to-apples totals).
+- **GitHub Repository Activity Report (`github-activity-report.sh`)**: Bash + `gh` + Python (`openpyxl`) tool that queries GitHub GraphQL APIs to compare two calendar years month-by-month (commits, code line changes, releases, tags, pull requests, reviews, issues, active contributors, and YTD apples-to-apples totals) and exports a multi-sheet MS Excel (`.xlsx`) workbook with charts.
 
 ---
 
@@ -22,7 +22,7 @@ A collection of PowerShell automation tools for querying, analyzing, and reporti
 │   ├── azure-cost-report-v2.ps1  # v2 monthly cost query with high-level resource type (VM, DB, etc.)
 │   └── Merge-CostReports.ps1     # Multi-tenant cost consolidation and merge tool
 ├── GitHub/
-│   └── github-activity-report.ps1 # GitHub repo YoY monthly & yearly activity comparison
+│   └── github-activity-report.sh  # GitHub repo YoY monthly & yearly Excel report (Bash)
 ├── Output/                       # Default destination for generated CSV reports
 └── README.md
 ```
@@ -53,9 +53,9 @@ The scripts only perform read queries. Ensure your Azure identity has the follow
 - **AVD Stats**: `Reader` or `Desktop Virtualization Reader` on subscriptions/host pools, and `Monitoring Reader` or `Log Analytics Reader` on target Log Analytics workspaces.
 - **Cost Reports**: `Cost Management Reader` (or `Reader` / `Billing Reader`) on target subscriptions.
 
-### GitHub CLI Requirements
+### GitHub CLI & Python Requirements
 
-The GitHub activity report requires the [GitHub CLI (`gh`)](https://cli.github.com/) to be installed and authenticated (`gh auth login`) with read access to the target repository.
+The GitHub activity report (`GitHub/github-activity-report.sh`) uses Bash, [GitHub CLI (`gh`)](https://cli.github.com/) authenticated (`gh auth login`) with read access to the target repository, and `python3` (automatically provisions `openpyxl` in `~/.cache/a-tools/venv` if not already installed). PowerShell is only used for the Azure scripts.
 
 > [!NOTE]
 > **READ-ONLY GUARANTEE**: All scripts strictly query data (`Get-*`, `Connect-*`, `Set-AzContext`, `Invoke-AzOperationalInsightsQuery`, and `Invoke-RestMethod` to `Microsoft.CostManagement/query`). No cloud resources, budgets, subscriptions, or settings are ever created, modified, or deleted.
@@ -177,22 +177,26 @@ pwsh AvdStats/avd-stats.ps1 -Tenant "AlternativeSoft.cloud" -OutputDir "Output"
 
 ---
 
-### 4. GitHub Repository Activity Comparison
+### 4. GitHub Repository Activity Comparison (MS Excel)
 
-Compares two calendar years of repository activity month-by-month (`Jan`–`Dec`) with full-year and apples-to-apples YTD summaries:
+Compares two calendar years of repository activity month-by-month (`Jan`–`Dec`) with full-year and apples-to-apples YTD summaries, exported as a multi-sheet MS Excel (`.xlsx`) workbook:
 
 ```bash
-# Compare 2025 vs 2026 for a repository URL (writes CSVs and Markdown to Output/)
-pwsh GitHub/github-activity-report.ps1 -Repo "https://github.com/alternativesoft/web" -CompareYear 2025 -Year 2026
+# Compare 2025 vs 2026 for a repository URL (writes .xlsx to Output/)
+./GitHub/github-activity-report.sh --repo "https://github.com/alternativesoft/web" --compare-year 2025 --year 2026
 
-# Using owner/repo slug and custom branch
-pwsh GitHub/github-activity-report.ps1 -Repo "alternativesoft/web" -Branch "main" -OutputDir "Output"
+# Positional repo argument (defaults to previous year vs current year)
+./GitHub/github-activity-report.sh "https://github.com/alternativesoft/web"
+
+# Custom branch and output directory
+./GitHub/github-activity-report.sh -r "alternativesoft/web" -b "main" -o "Output"
 
 # Include line-change counts from merge commits (excluded by default)
-pwsh GitHub/github-activity-report.ps1 -Repo "alternativesoft/web" -IncludeMergeLineStats
+./GitHub/github-activity-report.sh -r "alternativesoft/web" --include-merge-lines
 ```
 
-#### Outputs
-- **`github_activity_<repo>_<CompareYear>_vs_<Year>_monthly_<Timestamp>.csv`**: Month-by-month (`01 (Jan)`–`12 (Dec)`) plus `TOTAL` row covering commits, lines added/deleted/changed/net, files changed, active committers, active days, GitHub releases, Git tags, PRs opened/merged/reviews/avg merge hours, and issues opened/closed.
-- **`github_activity_<repo>_<CompareYear>_vs_<Year>_summary_<Timestamp>.csv`**: Yearly and YTD comparison table with absolute differences and YoY percentage changes.
-- **`github_activity_<repo>_<CompareYear>_vs_<Year>_<Timestamp>.md`**: Formatted Markdown report including executive summary, monthly tables, and top 10 contributors per year.
+#### Output (`github_activity_<repo>_<CompareYear>_vs_<Year>_<Timestamp>.xlsx`)
+- **`Yearly Summary` sheet**: Full-year and YTD comparison across commits, code line changes, active committers, active days, GitHub releases, Git tags, PRs, reviews, merge times, and issues.
+- **`Monthly Comparison` sheet**: Month-by-month (`01 (Jan)`–`12 (Dec)`) plus `TOTAL` row with embedded clustered column charts (Monthly Commits, Monthly Lines Changed, Monthly PRs Merged).
+- **`Releases & Tags` sheet**: Chronological list of all GitHub Releases and Git Tags across both years.
+- **`Top Contributors` sheet**: Top 10 contributors per year with commit counts, share %, and line changes.
